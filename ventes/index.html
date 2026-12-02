@@ -257,7 +257,7 @@ function agg(){
     const c=sumRange(st,d,a,b);r.sales+=c.sales;r.orders+=c.orders;r.items+=c.items;r.visitors+=c.visitors;r.live+=d.live.count;r.carts+=d.live.carts;
     if(pr){const p=sumRange(st,d,pr[0],pr[1]);r.pSales+=p.sales;r.pOrders+=p.orders;r.pVisitors+=p.visitors}
     for(const k of listDays(a,b)){for(const [n,cn] of Object.entries(sourcesOn(st,d,k)))r.sources[n]=(r.sources[n]||0)+cn;
-      const t=(d.traffic||{})[k]||(H(st).traffic||{})[k];if(t&&"carts" in t){r.fn.days++;r.fn.v+=t.visitors||0;r.fn.c+=t.carts||0;r.fn.k+=t.checkout||0;r.fn.o+=((row(st,d,k)||{}).orders||0)}}
+      const t=(d.traffic||{})[k]||(H(st).traffic||{})[k];if(t&&"carts" in t){r.fn.days++;r.fn.v+=t.visitors||0;r.fn.c+=t.carts||0;r.fn.k+=t.checkout||0;r.fn.o+=t.conv||0}}
     if(!H(st).complete)r.loading=true;
     r.per.push({st,d,s:c.sales,o:c.orders,v:c.visitors,live:d.live.count});}
   return r;
