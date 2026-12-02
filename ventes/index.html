@@ -128,11 +128,12 @@ const ICONS={
  stores:'<svg viewBox="0 0 24 24"><path d="M4 9l1-5h14l1 5M4 9h16v11H4zM4 9a3 3 0 0 0 5 0 3 3 0 0 0 6 0 3 3 0 0 0 5 0"/></svg>'
 };
 const TABS=[["home","Accueil"],["live","En direct"],["orders","Commandes"],["products","Produits"],["stores","Boutiques"]];
-const PERIODS=[["today","Aujourd'hui"],["yesterday","Hier"],["7","7 jours"],["30","30 jours"]];
+const PERIODS=[["today","Aujourd'hui"],["yesterday","Hier"],["7","7 jours"],["30","30 jours"],["90","90 jours"],["365","12 mois"],["ytd","Cette année"],["all","Depuis le début"]];
 const STATUS={processing:["En cours","pill"],completed:["Terminée","pill grey"],"on-hold":["En attente","pill warn"],pending:["Paiement en attente","pill warn"],cancelled:["Annulée","pill ko"],refunded:["Remboursée","pill ko"],failed:["Échouée","pill ko"]};
 
-let S={stores:[],tab:"home",period:"today",store:"all",sound:false,cache:{},seen:{}};
+let S={stores:[],tab:"home",period:"today",store:"all",sound:false,cache:{},seen:{},hist:{}};
 try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s&&typeof s==="object")S={...S,...s}}catch(e){}
+S.hist=S.hist||{};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 const D={}; // données fraîches par boutique (id -> {data, err, at})
 for(const st of S.stores){if(S.cache[st.id])D[st.id]={data:S.cache[st.id],err:null,at:S.cache[st.id].__at||0,stale:true}}
@@ -161,10 +162,31 @@ async function fetchStore(st){
     D[st.id]={...(D[st.id]||{}),err:msg,stale:true};
   }
 }
+/* Historique complet : récupéré au démarrage puis toutes les heures */
+const HB={};
+async function fetchHistory(st){
+  if(HB[st.id])return;HB[st.id]=true;
+  try{
+    for(let i=0;i<60;i++){
+      const u=st.u.replace(/\/+$/,"")+"/?rest_route=/cld/v1/history&key="+encodeURIComponent(st.k)+"&_="+Date.now();
+      const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),70000);
+      const r=await fetch(u,{cache:"no-store",signal:ctl.signal,credentials:"omit"});clearTimeout(t);
+      if(!r.ok)break; // ancienne extension (1.0) : pas d'historique
+      const j=await r.json();if(!j||!j.days)break;
+      j.at=Date.now();S.hist[st.id]=j;save();render(false);
+      if(j.complete)break;
+      await new Promise(res=>setTimeout(res,800));
+    }
+  }catch(e){}
+  HB[st.id]=false;
+}
+function needHistory(st){const h=S.hist[st.id];const d=D[st.id]&&D[st.id].data;
+  return !h||!h.complete||Date.now()-(h.at||0)>3600e3||(d&&d.today!==h.today)}
 let busy=false;
 async function refresh(){
   if(busy||!S.stores.length){status();return}busy=true;status(true);
   await Promise.all(S.stores.map(fetchStore));busy=false;save();status();render(false);
+  S.stores.filter(needHistory).forEach(fetchHistory);
 }
 function status(loading){
   const ok=S.stores.filter(s=>D[s.id]&&!D[s.id].err).length;
@@ -191,23 +213,36 @@ $("#toast").onclick=()=>{$("#toast").hidden=true;go("orders")};
 
 /* ---------- Agrégation ---------- */
 function stores(){return S.stores.filter(s=>S.store==="all"||s.id===S.store).map(s=>({st:s,d:D[s.id]&&D[s.id].data})).filter(x=>x.d)}
-function dayKeys(d){const today=d.today;const all=Object.keys(d.sales.days).sort();const i=all.indexOf(today);const base=i<0?all.length-1:i;
-  if(S.period==="today")return [all[base]];if(S.period==="yesterday")return [all[base-1]].filter(Boolean);
-  const n=S.period==="7"?7:30;return all.slice(Math.max(0,base-n+1),base+1)}
-function prevKeys(d){const all=Object.keys(d.sales.days).sort();const today=d.today;const base=all.indexOf(today);
-  if(S.period==="today")return [all[base-1]].filter(Boolean);if(S.period==="yesterday")return [all[base-2]].filter(Boolean);
-  const n=S.period==="7"?7:30;if(n===30)return[];return all.slice(Math.max(0,base-2*n+1),base-n+1)}
-function sum(keys,d,f){return keys.reduce((a,k)=>a+((d.sales.days[k]||{})[f]||0),0)}
-function traffic(keys,d){return keys.reduce((a,k)=>a+((d.traffic||{})[k]?.visitors||0),0)}
+function addDays(k,n){const t=new Date(k+"T00:00:00Z");t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10)}
+function listDays(a,b){const out=[];let k=a;let g=0;while(k<=b&&g++<4000){out.push(k);k=addDays(k,1)}return out}
+function H(st){return S.hist[st.id]||{}}
+function firstDay(st,d){let f=H(st).first||"";for(const [k,r] of Object.entries(d.sales.days))if(r.orders&&(!f||k<f))f=k;
+  const tr=Object.keys(d.traffic||{}).concat(Object.keys(H(st).traffic||{}),Object.keys(H(st).jetpack||{})).sort()[0];if(tr&&(!f||tr<f))f=tr;return f}
+function rangeFor(p,list){const t=list[0].d.today;
+  switch(p){case"today":return[t,t];case"yesterday":{const y=addDays(t,-1);return[y,y]}
+    case"7":return[addDays(t,-6),t];case"30":return[addDays(t,-29),t];case"90":return[addDays(t,-89),t];case"365":return[addDays(t,-364),t];
+    case"ytd":return[t.slice(0,4)+"-01-01",t];
+    case"all":{const f=list.map(({st,d})=>firstDay(st,d)).filter(Boolean).sort()[0];return[f&&f<t?f:addDays(t,-29),t]}}
+  return[t,t]}
+function prevFor(p,a,b){if(p==="all")return null;
+  if(p==="ytd"){const y=(+a.slice(0,4)-1);return[y+"-01-01",y+b.slice(4)]}
+  const n=listDays(a,b).length;return[addDays(a,-n),addDays(a,-1)]}
+function row(st,d,k){const r=d.sales.days[k];if(r)return r;const h=(H(st).days||{})[k];return h?{sales:h[0],orders:h[1],items:h[2]}:null}
+function visitorsOn(st,d,k){const own=((d.traffic||{})[k]||(H(st).traffic||{})[k]||{}).visitors||0;const jp=((H(st).jetpack||{})[k]||[0])[0]||0;
+  const since=d.since||H(st).since||"";if(own&&since&&k>since)return own;return Math.max(own,jp)}
+function sourcesOn(st,d,k){return((d.traffic||{})[k]||(H(st).traffic||{})[k]||{}).sources||{}}
+function sumRange(st,d,a,b){const r={sales:0,orders:0,items:0,visitors:0};for(const k of listDays(a,b)){const x=row(st,d,k);if(x){r.sales+=x.sales||0;r.orders+=x.orders||0;r.items+=x.items||0}r.visitors+=visitorsOn(st,d,k)}return r}
 function agg(){
-  const list=stores();let r={sales:0,orders:0,items:0,visitors:0,live:0,carts:0,pSales:0,pOrders:0,pVisitors:0,cur:"EUR",sources:{},per:[]};
-  for(const {st,d} of list){const k=dayKeys(d),pk=prevKeys(d);r.cur=d.currency||r.cur;
-    const s=sum(k,d,"sales"),o=sum(k,d,"orders"),v=traffic(k,d);
-    r.sales+=s;r.orders+=o;r.items+=sum(k,d,"items");r.visitors+=v;r.live+=d.live.count;r.carts+=d.live.carts;
-    r.pSales+=sum(pk,d,"sales");r.pOrders+=sum(pk,d,"orders");r.pVisitors+=traffic(pk,d);
-    for(const kk of k){const src=(d.traffic||{})[kk]?.sources||{};for(const [n,c] of Object.entries(src))r.sources[n]=(r.sources[n]||0)+c}
-    r.per.push({st,d,s,o,v,live:d.live.count});}
-  r.hasPrev=S.period!=="30";return r;
+  const list=stores();let r={sales:0,orders:0,items:0,visitors:0,live:0,carts:0,pSales:0,pOrders:0,pVisitors:0,cur:"EUR",sources:{},per:[],range:null,loading:false};
+  if(!list.length)return r;
+  const [a,b]=rangeFor(S.period,list);const pr=prevFor(S.period,a,b);r.range=[a,b];r.hasPrev=!!pr;
+  for(const {st,d} of list){r.cur=d.currency||r.cur;
+    const c=sumRange(st,d,a,b);r.sales+=c.sales;r.orders+=c.orders;r.items+=c.items;r.visitors+=c.visitors;r.live+=d.live.count;r.carts+=d.live.carts;
+    if(pr){const p=sumRange(st,d,pr[0],pr[1]);r.pSales+=p.sales;r.pOrders+=p.orders;r.pVisitors+=p.visitors}
+    for(const k of listDays(a,b))for(const [n,cn] of Object.entries(sourcesOn(st,d,k)))r.sources[n]=(r.sources[n]||0)+cn;
+    if(!H(st).complete)r.loading=true;
+    r.per.push({st,d,s:c.sales,o:c.orders,v:c.visitors,live:d.live.count});}
+  return r;
 }
 function delta(a,b){if(!b)return a?'<span class="up">nouveau</span>':'<span class="muted">—</span>';const p=(a-b)/b*100;return `<span class="${p>=0?"up":"down"}">${p>=0?"▲":"▼"} ${pct(Math.abs(p))}</span> <span class="muted">vs période préc.</span>`}
 
@@ -237,7 +272,7 @@ function chartSVG(series,labels,cur){ // series: [{v:[], color, name}]
   const nice=(()=>{const p=Math.pow(10,Math.floor(Math.log10(max)));const m=max/p;return (m<=1?1:m<=2?2:m<=5?5:10)*p})();
   const x=i=>P+(n<=1?0:i*(W-P-10)/(n-1)),y=v=>H-B-(v/nice)*(H-B-14);
   const grid=[0,.5,1].map(f=>`<line x1="${P}" x2="${W-10}" y1="${y(nice*f)}" y2="${y(nice*f)}" stroke="var(--line)"/><text x="${P-6}" y="${y(nice*f)+3}" text-anchor="end">${esc(money(nice*f,cur).replace(/,00/,""))}</text>`).join("");
-  const step=Math.ceil(n/6);const xl=labels.map((l,i)=>i%step===0||i===n-1?`<text x="${x(i)}" y="${H-6}" text-anchor="middle">${esc(l)}</text>`:"").join("");
+  const step=Math.ceil(n/6);const xl=labels.map((l,i)=>(i%step===0&&n-1-i>=step*0.6)||i===n-1?`<text x="${x(i)}" y="${H-6}" text-anchor="middle">${esc(l)}</text>`:"").join("");
   const lines=series.map((s,si)=>{const pts=s.v.map((v,i)=>`${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
     const area=si===0?`<polygon points="${x(0)},${y(0)} ${pts} ${x(s.v.length-1)},${y(0)}" fill="var(--accent)" opacity=".10"/>`:"";
     const last=s.v.length-1;return `${area}<polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="${si===0?2.5:1.8}" ${si?'stroke-dasharray="4 4"':""} stroke-linejoin="round"/>${si===0&&last>=0?`<circle cx="${x(last)}" cy="${y(s.v[last])}" r="4" fill="${s.color}"/>`:""}`}).join("");
@@ -259,8 +294,13 @@ function vHome(errHtml){
       chart=`<div class="card"><div class="top"><h2>Ventes au fil de la journée</h2><div class="legend"><span><i style="background:var(--accent)"></i>${S.period==="today"?"Aujourd'hui":"Hier"}</span>${S.period==="today"?'<span><i style="background:var(--chart2)"></i>Hier</span>':""}</div></div>
         ${chartSVG([{v:main,color:"var(--accent)"},...(ref.length?[{v:ref,color:"var(--chart2)"}]:[])],Array.from({length:24},(_,i)=>i+"h"),a.cur)}</div>`;
     }else{
-      const keys=dayKeys(list[0].d);const vals=keys.map(k=>list.reduce((s,{d})=>s+((d.sales.days[k]||{}).sales||0),0));
-      chart=`<div class="card"><div class="top"><h2>Ventes par jour</h2></div>${chartSVG([{v:vals,color:"var(--accent)"}],keys.map(k=>k.slice(8)+"/"+k.slice(5,7)),a.cur)}</div>`;
+      const keys=listDays(a.range[0],a.range[1]);const daily=keys.map(k=>list.reduce((s,{st,d})=>s+((row(st,d,k)||{}).sales||0),0));
+      let vals=[],labels=[],unit="jour";
+      if(keys.length<=62){vals=daily;labels=keys.map(k=>k.slice(8)+"/"+k.slice(5,7))}
+      else if(keys.length<=200){unit="semaine";for(let i=0;i<keys.length;i+=7){vals.push(daily.slice(i,i+7).reduce((x,y)=>x+y,0));labels.push(keys[i].slice(8)+"/"+keys[i].slice(5,7))}}
+      else{unit="mois";const m={};keys.forEach((k,i)=>{const ym=k.slice(0,7);m[ym]=(m[ym]||0)+daily[i]});
+        for(const ym of Object.keys(m).sort()){vals.push(m[ym]);labels.push(new Date(ym+"-15").toLocaleDateString("fr-FR",{month:"short",year:"2-digit"}))}}
+      chart=`<div class="card"><div class="top"><h2>Ventes par ${unit}</h2><span class="muted small">${fmtD(a.range[0])} → ${fmtD(a.range[1])}</span></div>${chartSVG([{v:vals,color:"var(--accent)"}],labels,a.cur)}</div>`;
     }
   }
   const srcs=Object.entries(a.sources).sort((x,y)=>y[1]-x[1]).slice(0,6);const sTot=srcs.reduce((s,x)=>s+x[1],0)||1;
@@ -283,10 +323,12 @@ function vHome(errHtml){
    </div>
    ${a.per.length>1?`<div class="card"><h2>Par boutique</h2><div class="tbl"><table><thead><tr><th>Boutique</th><th class="n">En ligne</th><th class="n">Visiteurs</th><th class="n">Commandes</th><th class="n">Ventes</th></tr></thead><tbody>
      ${a.per.map(p=>`<tr><td>${esc(p.d.store)}</td><td class="n">${p.live}</td><td class="n">${num(p.v)}</td><td class="n">${num(p.o)}</td><td class="n">${money(p.s,p.d.currency)}</td></tr>`).join("")}</tbody></table></div></div>`:""}
-   <p class="muted small">Ventes = commandes payées (en cours, terminées, en attente) moins les remboursements. Visiteurs comptés par l'extension depuis son installation.</p>
+   ${a.loading?'<p class="small"><span class="dot"></span> Chargement de l\'historique des ventes… les chiffres se complètent tout seuls.</p>':""}
+   <p class="muted small">Ventes = commandes payées (en cours, terminées, en attente) moins les remboursements, depuis ta première commande. Visiteurs : comptés par l'extension depuis son installation${list.some(({st})=>Object.keys(H(st).jetpack||{}).length)?", et avant grâce aux statistiques Jetpack":""}.</p>
   </section>`;
   view.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
 }
+function fmtD(k){return new Date(k+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"})}
 function orderRow(o){const s=STATUS[o.status]||[o.status,"pill grey"];
   return `<div class="row"><div><div class="t">${money(o.total,o.cur)} · ${esc(o.name||"Client")} ${flag(o.country)}</div><div class="s">${S.stores.length>1?esc(o.store)+" · ":""}#${esc(o.number)} · ${ago(o.date)}${o.city?" · "+esc(o.city):""}</div><div class="s">${esc(o.items)}</div></div><span class="${s[1]}">${s[0]}</span></div>`}
 
@@ -315,11 +357,17 @@ function vOrders(errHtml){
   <p class="muted small">Les 20 dernières commandes de chaque boutique, tous statuts confondus.</p></section>`;
 }
 function vProducts(errHtml){
-  const list=stores();const m={};
-  for(const {d} of list)for(const p of d.sales.top||[]){const k=p.name;m[k]=m[k]||{name:k,qty:0,sales:0,last7:0,cur:d.currency};m[k].qty+=p.qty;m[k].sales+=p.sales;m[k].last7+=p.last7}
-  const top=Object.values(m).sort((a,b)=>b.sales-a.sales);const max=Math.max(1,...top.map(p=>p.sales));
-  view.innerHTML=`<section class="wrap" style="gap:12px">${errHtml}<div class="card"><h2>Produits les plus vendus · 30 jours</h2>
-   ${top.length?`<div class="tbl"><table><thead><tr><th>Produit</th><th class="n">Vendus</th><th class="n">7 j</th><th class="n">Ventes</th></tr></thead><tbody>${top.map(p=>`<tr><td><div>${esc(p.name)}</div><div class="bar" style="margin-top:5px;max-width:240px"><i style="width:${p.sales/max*100}%"></i></div></td><td class="n">${num(p.qty)}</td><td class="n">${num(p.last7)}</td><td class="n">${money(p.sales,p.cur)}</td></tr>`).join("")}</tbody></table></div>`:'<p class="muted">Aucune vente sur les 30 derniers jours.</p>'}
+  const list=stores();const m={};let label="";
+  if(list.length){const [a,b]=rangeFor(S.period,list);label=(PERIODS.find(p=>p[0]===S.period)||["",""])[1];
+    const add=(name,q,sv,cur)=>{m[name]=m[name]||{name,qty:0,sales:0,cur};m[name].qty+=q;m[name].sales+=sv};
+    for(const {st,d} of list){
+      for(const [k,ps] of Object.entries(d.sales.prod_days||{}))if(k>=a&&k<=b)for(const [n,[q,sv]] of Object.entries(ps))add(n,q,sv,d.currency);
+      for(const [ym,ps] of Object.entries(H(st).prod||{}))if(ym+"-01">=a.slice(0,7)+"-01"&&ym+"-01"<=b)for(const [n,[q,sv]] of Object.entries(ps))add(n,q,sv,d.currency);
+      if(!d.sales.prod_days)for(const p of d.sales.top||[])add(p.name,p.qty,p.sales,d.currency); // ancienne extension
+    }}
+  const top=Object.values(m).sort((x,y)=>y.sales-x.sales).slice(0,50);const max=Math.max(1,...top.map(p=>p.sales));
+  view.innerHTML=`<section class="wrap" style="gap:12px">${errHtml}<div class="card"><h2>Produits les plus vendus · ${esc(label)}</h2>
+   ${top.length?`<div class="tbl"><table><thead><tr><th>Produit</th><th class="n">Vendus</th><th class="n">Ventes</th></tr></thead><tbody>${top.map(p=>`<tr><td><div>${esc(p.name)}</div><div class="bar" style="margin-top:5px;max-width:240px"><i style="width:${p.sales/max*100}%"></i></div></td><td class="n">${num(p.qty)}</td><td class="n">${money(p.sales,p.cur)}</td></tr>`).join("")}</tbody></table></div>`:'<p class="muted">Aucune vente sur cette période.</p>'}
   </div></section>`;
 }
 function vStores(errHtml){
@@ -344,11 +392,12 @@ function vStores(errHtml){
    <div class="card"><h2>Son des commandes</h2><p class="small muted">Active le son avec le bouton 🔔 en haut : un « cha-ching » retentit à chaque nouvelle commande quand l'application est ouverte.</p></div>
   </section>`;
   view.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(b.dataset.c!=="1"){b.dataset.c="1";b.textContent="Confirmer";return}
-    S.stores=S.stores.filter(s=>s.id!==b.dataset.del);delete S.cache[b.dataset.del];delete D[b.dataset.del];if(S.store===b.dataset.del)S.store="all";save();render()});
+    S.stores=S.stores.filter(s=>s.id!==b.dataset.del);delete S.cache[b.dataset.del];delete S.hist[b.dataset.del];delete D[b.dataset.del];if(S.store===b.dataset.del)S.store="all";save();render()});
   $("#addF").onsubmit=async e=>{e.preventDefault();const msg=$("#addMsg");const added=parseCodes($("#code").value);
     if(!added.length){msg.innerHTML='<span class="down">Code non reconnu. Recopie-le en entier depuis Réglages → Tableau de bord Live.</span>';return}
     let n=0;for(const st of added){if(!S.stores.some(s=>s.u===st.u)){S.stores.push(st);n++}else{const ex=S.stores.find(s=>s.u===st.u);ex.k=st.k;ex.n=st.n||ex.n}}
     save();msg.textContent="Connexion…";await Promise.all(added.map(a=>fetchStore(S.stores.find(s=>s.u===a.u))));save();
+    added.forEach(a=>{const s=S.stores.find(x=>x.u===a.u);delete S.hist[s.id];fetchHistory(s)});
     const bad=added.filter(a=>{const s=S.stores.find(x=>x.u===a.u);return D[s.id]&&D[s.id].err});
     $("#code").value="";render();
     const m=$("#addMsg");if(m)m.innerHTML=bad.length?`<span class="down">${esc(D[S.stores.find(x=>x.u===bad[0].u).id].err)}</span>`:`<span class="up">${n||added.length} boutique${(n||added.length)>1?"s":""} connectée${(n||added.length)>1?"s":""} ✓</span>`;};
