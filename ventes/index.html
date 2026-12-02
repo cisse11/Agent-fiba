@@ -82,9 +82,15 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line)}
 th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
 td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.fun{display:grid;grid-template-columns:repeat(4,1fr);gap:0;align-items:end}
+.fun>div{display:flex;flex-direction:column;gap:6px;padding:0 8px;border-left:1px solid var(--line);min-width:0}
+.fun>div:first-child{border-left:none;padding-left:0}
+.fun .fl{font-size:12px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fun .fv{font-family:var(--mono);font-size:13px;display:flex;gap:8px;flex-wrap:wrap}.fun .fv b{font-size:15px}
+.fun .fb{height:120px;display:flex;align-items:flex-end}.fun .fb i{display:block;width:100%;background:var(--accent);border-radius:6px 6px 0 0;min-height:2px}
 .seg{display:flex;gap:4px;background:var(--line);padding:3px;border-radius:12px}
 .seg button{flex:1;font:inherit;font-weight:700;font-size:13px;border:none;background:transparent;color:var(--muted);padding:8px;border-radius:9px;cursor:pointer}
-.seg button[aria-pressed="true"]{background:var(--card);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.15)}
 .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.acts a,.acts button{font:inherit;font-size:12px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);text-decoration:none;cursor:pointer}
 .btn{font:inherit;font-weight:700;background:var(--accent);color:#fff;border:none;border-radius:10px;padding:10px 15px;cursor:pointer}
 .btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
@@ -135,9 +141,15 @@ const TABS=[["home","Accueil"],["live","En direct"],["orders","Commandes"],["pro
 const PERIODS=[["today","Aujourd'hui"],["yesterday","Hier"],["7","7 jours"],["30","30 jours"],["90","90 jours"],["365","12 mois"],["ytd","Cette année"],["all","Depuis le début"]];
 const STATUS={processing:["En cours","pill"],completed:["Terminée","pill grey"],"on-hold":["En attente","pill warn"],pending:["Paiement en attente","pill warn"],cancelled:["Annulée","pill ko"],refunded:["Remboursée","pill ko"],failed:["Échouée","pill ko"]};
 
-let S={stores:[],tab:"home",period:"today",store:"all",sound:false,cache:{},seen:{},hist:{},otab:"orders",push:null,vapid:null};
+let S={stores:[],tab:"home",period:"today",store:"all",sound:false,cache:{},seen:{},hist:{},otab:"orders",push:null,vapid:null,theme:"auto"};
 try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s&&typeof s==="object")S={...S,...s}}catch(e){}
 S.hist=S.hist||{};
+/* Apparence : auto (réglage de l'appareil), jour/nuit (selon l'heure), clair, sombre */
+function applyTheme(){const h=new Date().getHours();let t=S.theme;if(t==="time")t=(h>=7&&h<20)?"light":"dark";
+  if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;else delete document.documentElement.dataset.theme;
+  const dark=t==="dark"||(t==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches);
+  const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=dark?"#0b100e":"#f3f5f4"}
+applyTheme();setInterval(applyTheme,60000);try{matchMedia("(prefers-color-scheme: dark)").addEventListener("change",applyTheme)}catch(e){}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 const D={}; // données fraîches par boutique (id -> {data, err, at})
 for(const st of S.stores){if(S.cache[st.id])D[st.id]={data:S.cache[st.id],err:null,at:S.cache[st.id].__at||0,stale:true}}
@@ -237,13 +249,14 @@ function visitorsOn(st,d,k){const own=((d.traffic||{})[k]||(H(st).traffic||{})[k
 function sourcesOn(st,d,k){return((d.traffic||{})[k]||(H(st).traffic||{})[k]||{}).sources||{}}
 function sumRange(st,d,a,b){const r={sales:0,orders:0,items:0,visitors:0};for(const k of listDays(a,b)){const x=row(st,d,k);if(x){r.sales+=x.sales||0;r.orders+=x.orders||0;r.items+=x.items||0}r.visitors+=visitorsOn(st,d,k)}return r}
 function agg(){
-  const list=stores();let r={sales:0,orders:0,items:0,visitors:0,live:0,carts:0,pSales:0,pOrders:0,pVisitors:0,cur:"EUR",sources:{},per:[],range:null,loading:false};
+  const list=stores();let r={sales:0,orders:0,items:0,visitors:0,live:0,carts:0,pSales:0,pOrders:0,pVisitors:0,cur:"EUR",sources:{},per:[],range:null,loading:false,fn:{v:0,c:0,k:0,o:0,days:0}};
   if(!list.length)return r;
   const [a,b]=rangeFor(S.period,list);const pr=prevFor(S.period,a,b);r.range=[a,b];r.hasPrev=!!pr;
   for(const {st,d} of list){r.cur=d.currency||r.cur;
     const c=sumRange(st,d,a,b);r.sales+=c.sales;r.orders+=c.orders;r.items+=c.items;r.visitors+=c.visitors;r.live+=d.live.count;r.carts+=d.live.carts;
     if(pr){const p=sumRange(st,d,pr[0],pr[1]);r.pSales+=p.sales;r.pOrders+=p.orders;r.pVisitors+=p.visitors}
-    for(const k of listDays(a,b))for(const [n,cn] of Object.entries(sourcesOn(st,d,k)))r.sources[n]=(r.sources[n]||0)+cn;
+    for(const k of listDays(a,b)){for(const [n,cn] of Object.entries(sourcesOn(st,d,k)))r.sources[n]=(r.sources[n]||0)+cn;
+      const t=(d.traffic||{})[k]||(H(st).traffic||{})[k];if(t&&"carts" in t){r.fn.days++;r.fn.v+=t.visitors||0;r.fn.c+=t.carts||0;r.fn.k+=t.checkout||0;r.fn.o+=((row(st,d,k)||{}).orders||0)}}
     if(!H(st).complete)r.loading=true;
     r.per.push({st,d,s:c.sales,o:c.orders,v:c.visitors,live:d.live.count});}
   return r;
@@ -319,6 +332,7 @@ function vHome(errHtml){
     <div class="kpi"><span class="l">Panier moyen</span><span class="v">${money(aov,a.cur)}</span><span class="d">${a.hasPrev?delta(aov,paov):""}</span></div>
    </div>
    ${chart}
+   ${funnelCard(a)}
    ${(()=>{const c=cartsAgg();return c.n||c.active?`<div class="card" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px"><div><h2 style="margin:0">🛒 ${num(c.n)} panier${c.n>1?"s":""} abandonné${c.n>1?"s":""}</h2><div class="small muted">${money(c.val,c.cur)} sur 30 jours${c.active?" · "+c.active+" panier"+(c.active>1?"s":"")+" en cours":""}</div></div><button class="btn ghost" id="goCarts">Voir</button></div>`:""})()}
    <div class="grid two">
     <div class="card"><div class="top"><h2>Dernières commandes</h2><button class="btn ghost" data-go="orders">Tout voir</button></div>
@@ -334,6 +348,11 @@ function vHome(errHtml){
   view.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
   const gc=$("#goCarts");if(gc)gc.onclick=()=>{S.otab="carts";go("orders")};
 }
+function funnelCard(a){const f=a.fn;
+  if(!f.days)return `<div class="card"><h2>Ventilation du taux de conversion</h2><p class="small muted">Ces chiffres arrivent dès les premières visites enregistrées par la nouvelle extension (version 1.3).</p></div>`;
+  const v=Math.max(f.v,f.c,f.k,f.o,1),steps=[["Visites",f.v],["Ajouté au panier",f.c],["Paiement atteint",f.k],["Commandes",f.o]];
+  return `<div class="card"><div><h2 style="margin:0">Ventilation du taux de conversion</h2><div class="kpi" style="border:none;padding:6px 0 0;background:none"><span class="v">${pct(f.v?f.o/f.v*100:0)}</span></div></div>
+   <div class="fun">${steps.map(([l,n])=>`<div><span class="fl">${l}</span><span class="fv"><span>${pct(n/v*100).replace(",0","")}</span><b>${num(n)}</b></span><div class="fb"><i style="height:${Math.max(1.5,n/v*100)}%"></i></div></div>`).join("")}</div></div>`}
 function fmtD(k){return new Date(k+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"})}
 function orderRow(o){const s=STATUS[o.status]||[o.status,"pill grey"];
   return `<div class="row"><div><div class="t">${money(o.total,o.cur)} · ${esc(o.name||"Client")} ${flag(o.country)}</div><div class="s">${S.stores.length>1?esc(o.store)+" · ":""}#${esc(o.number)} · ${ago(o.date)}${o.city?" · "+esc(o.city):""}</div><div class="s">${esc(o.items)}</div></div><span class="${s[1]}">${s[0]}</span></div>`}
@@ -426,10 +445,13 @@ function vStores(errHtml){
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" id="exp" ${S.stores.length?"":"disabled"}>Copier le code de toutes mes boutiques</button><span class="small" id="expMsg"></span></div>
     <textarea id="expT" readonly hidden></textarea>
    </div>
+   <div class="card"><h2>Apparence</h2><div class="seg">${[["auto","Auto"],["time","Jour/Nuit"],["light","Clair"],["dark","Sombre"]].map(([k,l])=>`<button data-th="${k}" aria-pressed="${S.theme===k}">${l}</button>`).join("")}</div>
+    <p class="small muted">${{auto:"Suit le réglage de ton iPhone ou de ton Mac.",time:"Clair de 7 h à 20 h, sombre la nuit.",light:"Toujours clair.",dark:"Toujours sombre."}[S.theme]||""}</p></div>
    ${pushCard()}
    <div class="card"><h2>Son des commandes</h2><p class="small muted">Active le son avec le bouton 🔔 en haut : un « cha-ching » retentit à chaque nouvelle commande quand l'application est ouverte.</p></div>
   </section>`;
   bindPush();
+  view.querySelectorAll("[data-th]").forEach(b=>b.onclick=()=>{S.theme=b.dataset.th;save();applyTheme();render()});
   view.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(b.dataset.c!=="1"){b.dataset.c="1";b.textContent="Confirmer";return}
     S.stores=S.stores.filter(s=>s.id!==b.dataset.del);delete S.cache[b.dataset.del];delete S.hist[b.dataset.del];delete D[b.dataset.del];if(S.store===b.dataset.del)S.store="all";save();render()});
   $("#addF").onsubmit=async e=>{e.preventDefault();const msg=$("#addMsg");const added=parseCodes($("#code").value);
