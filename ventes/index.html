@@ -82,6 +82,10 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line)}
 th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
 td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.seg{display:flex;gap:4px;background:var(--line);padding:3px;border-radius:12px}
+.seg button{flex:1;font:inherit;font-weight:700;font-size:13px;border:none;background:transparent;color:var(--muted);padding:8px;border-radius:9px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.acts a,.acts button{font:inherit;font-size:12px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);text-decoration:none;cursor:pointer}
 .btn{font:inherit;font-weight:700;background:var(--accent);color:#fff;border:none;border-radius:10px;padding:10px 15px;cursor:pointer}
 .btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
 .btn.ko{background:transparent;color:var(--ko);border:1px solid var(--ko)}
@@ -131,7 +135,7 @@ const TABS=[["home","Accueil"],["live","En direct"],["orders","Commandes"],["pro
 const PERIODS=[["today","Aujourd'hui"],["yesterday","Hier"],["7","7 jours"],["30","30 jours"],["90","90 jours"],["365","12 mois"],["ytd","Cette année"],["all","Depuis le début"]];
 const STATUS={processing:["En cours","pill"],completed:["Terminée","pill grey"],"on-hold":["En attente","pill warn"],pending:["Paiement en attente","pill warn"],cancelled:["Annulée","pill ko"],refunded:["Remboursée","pill ko"],failed:["Échouée","pill ko"]};
 
-let S={stores:[],tab:"home",period:"today",store:"all",sound:false,cache:{},seen:{},hist:{}};
+let S={stores:[],tab:"home",period:"today",store:"all",sound:false,cache:{},seen:{},hist:{},otab:"orders",push:null,vapid:null};
 try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s&&typeof s==="object")S={...S,...s}}catch(e){}
 S.hist=S.hist||{};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
@@ -163,7 +167,7 @@ async function fetchStore(st){
   }
 }
 /* Historique complet : récupéré au démarrage puis toutes les heures */
-const HB={};
+const HB={};let ADDMSG="";
 async function fetchHistory(st){
   if(HB[st.id])return;HB[st.id]=true;
   try{
@@ -315,6 +319,7 @@ function vHome(errHtml){
     <div class="kpi"><span class="l">Panier moyen</span><span class="v">${money(aov,a.cur)}</span><span class="d">${a.hasPrev?delta(aov,paov):""}</span></div>
    </div>
    ${chart}
+   ${(()=>{const c=cartsAgg();return c.n||c.active?`<div class="card" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px"><div><h2 style="margin:0">🛒 ${num(c.n)} panier${c.n>1?"s":""} abandonné${c.n>1?"s":""}</h2><div class="small muted">${money(c.val,c.cur)} sur 30 jours${c.active?" · "+c.active+" panier"+(c.active>1?"s":"")+" en cours":""}</div></div><button class="btn ghost" id="goCarts">Voir</button></div>`:""})()}
    <div class="grid two">
     <div class="card"><div class="top"><h2>Dernières commandes</h2><button class="btn ghost" data-go="orders">Tout voir</button></div>
      <div class="list">${recent.length?recent.map(orderRow).join(""):'<p class="muted">Aucune commande pour le moment.</p>'}</div></div>
@@ -327,6 +332,7 @@ function vHome(errHtml){
    <p class="muted small">Ventes = commandes payées (en cours, terminées, en attente) moins les remboursements, depuis ta première commande. Visiteurs : comptés par l'extension depuis son installation${list.some(({st})=>Object.keys(H(st).jetpack||{}).length)?", et avant grâce aux statistiques Jetpack":""}.</p>
   </section>`;
   view.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
+  const gc=$("#goCarts");if(gc)gc.onclick=()=>{S.otab="carts";go("orders")};
 }
 function fmtD(k){return new Date(k+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"})}
 function orderRow(o){const s=STATUS[o.status]||[o.status,"pill grey"];
@@ -352,9 +358,40 @@ function vLive(errHtml){
   </section>`;
 }
 function vOrders(errHtml){
+  const seg=`<div class="seg"><button data-o="orders" aria-pressed="${S.otab!=="carts"}">Commandes</button><button data-o="carts" aria-pressed="${S.otab==="carts"}">Paniers abandonnés${cartsAgg().n?" ("+cartsAgg().n+")":""}</button></div>`;
+  if(S.otab==="carts"){vCarts(errHtml,seg);return}
   const list=stores();const rec=list.flatMap(({d})=>(d.sales.recent||[]).map(o=>({...o,store:d.store,cur:d.currency}))).sort((a,b)=>b.date-a.date);
-  view.innerHTML=`<section class="wrap" style="gap:12px">${errHtml}<div class="card"><h2>Dernières commandes</h2><div class="list">${rec.length?rec.map(o=>orderRow(o).replace('</div><span',` <div class="s">${esc(o.payment||"")}</div></div><span`)).join(""):'<p class="muted">Aucune commande.</p>'}</div></div>
+  view.innerHTML=`<section class="wrap" style="gap:12px">${errHtml}${seg}<div class="card"><h2>Dernières commandes</h2><div class="list">${rec.length?rec.map(o=>orderRow(o).replace('</div><span',` <div class="s">${esc(o.payment||"")}</div></div><span`)).join(""):'<p class="muted">Aucune commande.</p>'}</div></div>
   <p class="muted small">Les 20 dernières commandes de chaque boutique, tous statuts confondus.</p></section>`;
+  bindSeg();
+}
+function bindSeg(){view.querySelectorAll("[data-o]").forEach(b=>b.onclick=()=>{S.otab=b.dataset.o;save();render()})}
+function cartsAgg(){const r={n:0,val:0,recN:0,recV:0,active:0,cur:"EUR",list:[],old:false};
+  for(const {st,d} of stores()){if(!d.carts){r.old=true;continue}r.cur=d.currency||r.cur;r.active+=d.carts.active||0;
+    for(const c of d.carts.list||[]){r.list.push({...c,store:d.store,cur:d.currency});if(c.rec){r.recN++;r.recV+=c.order||c.total}else{r.n++;r.val+=c.total}}}
+  r.list.sort((a,b)=>b.t-a.t);return r}
+function relaunch(c){const first=c.name?" "+c.name:"";
+  const body=`Bonjour${first},\n\nVous avez laissé ${c.count>1?"ces articles":"cet article"} dans votre panier sur ${c.store} :\n${c.items}\n\nVotre panier vous attend ici, il suffit de cliquer pour finaliser votre commande :\n${c.link}\n\nSi vous avez une question, répondez simplement à cet e-mail.\n\nÀ très bientôt,\n${c.store}`;
+  return "mailto:"+encodeURIComponent(c.email)+"?subject="+encodeURIComponent("Votre panier vous attend sur "+c.store)+"&body="+encodeURIComponent(body)}
+function vCarts(errHtml,seg){
+  const a=cartsAgg();
+  const rows=a.list.map((c,i)=>`<div class="row" style="align-items:flex-start"><div style="min-width:0"><div class="t">${money(c.total,c.cur)} · ${esc(c.name||c.email||"Visiteur anonyme")} ${flag(c.co)}</div>
+    <div class="s">${S.stores.length>1?esc(c.store)+" · ":""}${ago(c.t)}${c.email&&c.name?" · "+esc(c.email):""}</div><div class="s">${esc(c.items)}</div>
+    ${c.rec?"":`<div class="acts">${c.email?`<a href="${esc(relaunch(c))}">✉️ Relancer par e-mail</a>`:""}<button data-cp="${i}">🔗 Copier le lien du panier</button></div>`}</div>
+    ${c.rec?`<span class="pill">Récupéré ✓ ${money(c.order||c.total,c.cur)}</span>`:c.pend?'<span class="pill warn">Paiement non abouti</span>':c.clk?'<span class="pill grey">Lien ouvert</span>':""}</div>`).join("");
+  view.innerHTML=`<section class="wrap" style="gap:12px">${errHtml}${seg}
+   ${a.old?'<div class="err">Une de tes boutiques a l\'ancienne extension : téléverse la nouvelle version pour voir ses paniers abandonnés.</div>':""}
+   <div class="grid kpis">
+    <div class="kpi"><span class="l">Paniers abandonnés</span><span class="v">${num(a.n)}</span><span class="d muted">30 derniers jours</span></div>
+    <div class="kpi"><span class="l">Valeur abandonnée</span><span class="v">${money(a.val,a.cur)}</span></div>
+    <div class="kpi"><span class="l">Paniers récupérés</span><span class="v">${num(a.recN)}</span><span class="d">${a.recN?money(a.recV,a.cur)+" de ventes":""}</span></div>
+    <div class="kpi"><span class="l">Paniers en cours</span><span class="v">${num(a.active)}</span><span class="d muted">moins d'1 h</span></div>
+   </div>
+   <div class="card"><h2>Paniers abandonnés</h2><div class="list">${rows||'<p class="muted">Aucun panier abandonné pour le moment. Un panier est compté comme abandonné quand le client part sans payer depuis plus d\'1 heure.</p>'}</div></div>
+   <p class="muted small">« Relancer » ouvre un e-mail prêt à envoyer. Le lien remet automatiquement le panier du client et l'amène au paiement. L'e-mail est connu dès que le client l'a tapé sur la page de paiement.</p>
+  </section>`;
+  bindSeg();
+  view.querySelectorAll("[data-cp]").forEach(b=>b.onclick=async()=>{const c=a.list[+b.dataset.cp];try{await navigator.clipboard.writeText(c.link);b.textContent="Copié ✓"}catch(e){prompt("Copie ce lien :",c.link)}});
 }
 function vProducts(errHtml){
   const list=stores();const m={};let label="";
@@ -382,15 +419,17 @@ function vStores(errHtml){
      <li>Colle-le ci-dessous.</li></ol>
     <form id="addF" style="display:flex;flex-direction:column;gap:8px">
      <textarea id="code" placeholder="Colle ici le code de liaison" aria-label="Code de liaison"></textarea>
-     <button class="btn" type="submit">Ajouter</button><div id="addMsg" class="small"></div>
+     <button class="btn" type="submit">Ajouter</button><div id="addMsg" class="small">${ADDMSG}</div>
     </form></div>
    <div class="card"><h2>Mettre mes boutiques sur un autre appareil</h2>
     <p class="small muted">Copie ce code et colle-le dans la case « Ajouter une boutique » de ton autre appareil : toutes tes boutiques s'ajoutent d'un coup.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" id="exp" ${S.stores.length?"":"disabled"}>Copier le code de toutes mes boutiques</button><span class="small" id="expMsg"></span></div>
     <textarea id="expT" readonly hidden></textarea>
    </div>
+   ${pushCard()}
    <div class="card"><h2>Son des commandes</h2><p class="small muted">Active le son avec le bouton 🔔 en haut : un « cha-ching » retentit à chaque nouvelle commande quand l'application est ouverte.</p></div>
   </section>`;
+  bindPush();
   view.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(b.dataset.c!=="1"){b.dataset.c="1";b.textContent="Confirmer";return}
     S.stores=S.stores.filter(s=>s.id!==b.dataset.del);delete S.cache[b.dataset.del];delete S.hist[b.dataset.del];delete D[b.dataset.del];if(S.store===b.dataset.del)S.store="all";save();render()});
   $("#addF").onsubmit=async e=>{e.preventDefault();const msg=$("#addMsg");const added=parseCodes($("#code").value);
@@ -398,9 +437,10 @@ function vStores(errHtml){
     let n=0;for(const st of added){if(!S.stores.some(s=>s.u===st.u)){S.stores.push(st);n++}else{const ex=S.stores.find(s=>s.u===st.u);ex.k=st.k;ex.n=st.n||ex.n}}
     save();msg.textContent="Connexion…";await Promise.all(added.map(a=>fetchStore(S.stores.find(s=>s.u===a.u))));save();
     added.forEach(a=>{const s=S.stores.find(x=>x.u===a.u);delete S.hist[s.id];fetchHistory(s)});
+    if(S.push&&S.push.on&&PUSH_OK&&Notification.permission==="granted")pushSub().then(sub=>added.forEach(a=>pushRegister(S.stores.find(x=>x.u===a.u),sub,false))).catch(()=>{});
     const bad=added.filter(a=>{const s=S.stores.find(x=>x.u===a.u);return D[s.id]&&D[s.id].err});
     $("#code").value="";render();
-    const m=$("#addMsg");if(m)m.innerHTML=bad.length?`<span class="down">${esc(D[S.stores.find(x=>x.u===bad[0].u).id].err)}</span>`:`<span class="up">${n||added.length} boutique${(n||added.length)>1?"s":""} connectée${(n||added.length)>1?"s":""} ✓</span>`;};
+    ADDMSG=bad.length?`<span class="down">${esc(D[S.stores.find(x=>x.u===bad[0].u).id].err)}</span>`:`<span class="up">${n||added.length} boutique${(n||added.length)>1?"s":""} connectée${(n||added.length)>1?"s":""} ✓</span>`;const m=$("#addMsg");if(m)m.innerHTML=ADDMSG;setTimeout(()=>{ADDMSG=""},15000)};
   const ex=$("#exp");if(ex)ex.onclick=async()=>{const code=btoa(unescape(encodeURIComponent(JSON.stringify(S.stores.map(s=>({u:s.u,k:s.k,n:s.n}))))));
     try{await navigator.clipboard.writeText(code);$("#expMsg").textContent="Copié ✓"}catch(e){const t=$("#expT");t.hidden=false;t.value=code;t.select();$("#expMsg").textContent="Sélectionne le texte et copie-le."}};
 }
@@ -409,10 +449,51 @@ function parseCodes(raw){raw=(raw||"").trim();if(!raw)return[];let j=null;
   if(!j)return[];const arr=Array.isArray(j)?j:[j];
   return arr.filter(x=>x&&x.u&&x.k).map(x=>({id:host(x.u)+"-"+Math.random().toString(36).slice(2,6),u:/^https?:\/\//.test(x.u)?x.u:"https://"+x.u,k:String(x.k),n:x.n||host(x.u)}))}
 
+/* ---------- Notifications push (même app fermée) ---------- */
+const b64uDec=s=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((s.length+3)%4)),c=>c.charCodeAt(0));
+const PUSH_OK="serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window;
+const STANDALONE=matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent);
+async function pushSub(){
+  const reg=await navigator.serviceWorker.ready;
+  if(!S.vapid){const kp=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign"]);const j=await crypto.subtle.exportKey("jwk",kp.privateKey);S.vapid={x:j.x,y:j.y,d:j.d};save()}
+  const pub=new Uint8Array([4,...b64uDec(S.vapid.x),...b64uDec(S.vapid.y)]);
+  let sub=await reg.pushManager.getSubscription();
+  if(sub){const k=sub.options&&sub.options.applicationServerKey?new Uint8Array(sub.options.applicationServerKey):null;if(!k||k.length!==pub.length||k.some((v,i)=>v!==pub[i])){await sub.unsubscribe();sub=null}}
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pub});
+  return sub}
+async function pushRegister(st,sub,test){
+  const fd=new FormData();fd.append("key",st.k);fd.append("sub",JSON.stringify(sub));fd.append("vapid",JSON.stringify(S.vapid));
+  fd.append("device",IOS?"iPhone":/Mac/.test(navigator.userAgent)?"Mac":"Appareil");if(test)fd.append("test","1");
+  try{const r=await fetch(st.u.replace(/\/+$/,"")+"/?rest_route=/cld/v1/subscribe",{method:"POST",body:fd,credentials:"omit"});
+    if(r.status===404)return{st,err:"extension trop ancienne : téléverse la version 1.2"};if(!r.ok)return{st,err:"erreur "+r.status};
+    const j=await r.json();return{st,ok:true,sent:j.sent,err:j.error||""}}catch(e){return{st,err:"boutique injoignable"}}}
+async function enablePush(test){
+  if(!PUSH_OK)throw new Error(IOS&&!STANDALONE?"Ouvre Ventes Live depuis son icône sur l'écran d'accueil, puis réessaie.":"Ce navigateur ne gère pas les notifications. Sur iPhone il faut iOS 16.4 ou plus récent.");
+  const perm=await Notification.requestPermission();
+  if(perm!=="granted")throw new Error(perm==="denied"?"Notifications refusées. Autorise-les dans Réglages → Notifications → Ventes Live.":"Notifications non autorisées.");
+  const sub=await pushSub();
+  const res=await Promise.all(S.stores.map((st,i)=>pushRegister(st,sub,test&&i===0)));
+  S.push={on:true,at:Date.now(),endpoint:sub.endpoint};save();return res}
+async function pushAutoRefresh(){ // garde l'abonnement à jour une fois par jour
+  if(!S.push||!S.push.on||!PUSH_OK||Notification.permission!=="granted")return;
+  try{const sub=await pushSub();if(sub.endpoint!==S.push.endpoint||Date.now()-(S.push.at||0)>86400e3){await Promise.all(S.stores.map(st=>pushRegister(st,sub,false)));S.push={on:true,at:Date.now(),endpoint:sub.endpoint};save()}}catch(e){}}
+function pushCard(){
+  const on=S.push&&S.push.on&&PUSH_OK&&Notification.permission==="granted";
+  return `<div class="card"><h2>🔔 Notifications de commande</h2>
+   <p class="small muted">${on?"Activées sur cet appareil : tu reçois une notification à chaque nouvelle commande payée, même quand l'app est fermée.":"Reçois une notification à chaque nouvelle commande, comme Shopify, même quand l'app est fermée."}${IOS&&!STANDALONE?" <b>Sur iPhone, ouvre l'app depuis son icône sur l'écran d'accueil.</b>":""}</p>
+   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn${on?" ghost":""}" id="pushBtn">${on?"Envoyer une notification test":"Activer les notifications"}</button></div><div class="small" id="pushMsg"></div></div>`}
+function bindPush(){const b=$("#pushBtn");if(!b)return;b.onclick=async()=>{const m=$("#pushMsg");m.textContent="Activation…";b.disabled=true;
+  try{const res=await enablePush(true);const bad=res.filter(r=>!r.ok||r.err);
+    m.innerHTML=(bad.length?bad.map(r=>`<span class="down">${esc(r.st.n||host(r.st.u))} : ${esc(r.err)}</span>`).join("<br>")+"<br>":"")+(res.some(r=>r.ok)?`<span class="up">Notifications activées pour ${res.filter(r=>r.ok).length} boutique${res.filter(r=>r.ok).length>1?"s":""} ✓ Une notification test arrive.</span>`:"");
+  }catch(e){m.innerHTML=`<span class="down">${esc(e.message)}</span>`}b.disabled=false;b.textContent="Envoyer une notification test"}}
+
 $("#soundBtn").onclick=()=>{S.sound=!S.sound;save();if(S.sound){chaChing();toast("🔔 Son activé : tu entendras chaque nouvelle commande.")}chips()};
 
 /* ---------- Démarrage ---------- */
-render();status();refresh();
+try{const q=new URLSearchParams(location.search).get("tab");if(q&&["home","live","orders","products","stores"].includes(q)){S.tab=q;if(q==="orders")S.otab="orders"}}catch(e){}
+if("serviceWorker" in navigator)navigator.serviceWorker.addEventListener("message",e=>{if(e.data&&e.data.tab){S.tab=e.data.tab;render();refresh()}});
+render();status();refresh();setTimeout(pushAutoRefresh,3000);
 let timer=setInterval(()=>{if(document.visibilityState==="visible")refresh()},30000);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh()});
 window.addEventListener("online",refresh);
