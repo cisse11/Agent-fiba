@@ -341,7 +341,7 @@ function vHome(errHtml){
    ${chart}
    ${funnelCard(a)}
    ${srcCard(a)}
-   ${(()=>{const c=cartsAgg();return c.n||c.active?`<div class="card" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px"><div><h2 style="margin:0">🛒 ${num(c.n)} panier${c.n>1?"s":""} abandonné${c.n>1?"s":""}</h2><div class="small muted">${money(c.val,c.cur)} sur 30 jours${c.active?" · "+c.active+" panier"+(c.active>1?"s":"")+" en cours":""}</div></div><button class="btn ghost" id="goCarts">Voir</button></div>`:""})()}
+   ${(()=>{const c=cartsAgg();return c.n||c.active?`<div class="card" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px"><div><h2 style="margin:0">🛒 ${num(c.n)} panier${c.n>1?"s":""} abandonné${c.n>1?"s":""}</h2><div class="small muted">${money(c.val,c.cur)} sur 30 jours · ${c.nE} à relancer, ${c.nA} anonyme${c.nA>1?"s":""}${c.active?" · "+c.active+" panier"+(c.active>1?"s":"")+" en cours":""}</div></div><button class="btn ghost" id="goCarts">Voir</button></div>`:""})()}
    <div class="grid two">
     <div class="card"><div class="top"><h2>Dernières commandes</h2><button class="btn ghost" data-go="orders">Tout voir</button></div>
      <div class="list">${recent.length?recent.map(orderRow).join(""):'<p class="muted">Aucune commande pour le moment.</p>'}</div></div>
@@ -407,29 +407,33 @@ function vOrders(errHtml){
   bindSeg();
 }
 function bindSeg(){view.querySelectorAll("[data-o]").forEach(b=>b.onclick=()=>{S.otab=b.dataset.o;save();render()})}
-function cartsAgg(){const r={n:0,val:0,recN:0,recV:0,active:0,cur:"EUR",list:[],old:false};
+function cartsAgg(){const r={n:0,val:0,nE:0,valE:0,nA:0,valA:0,recN:0,recV:0,active:0,cur:"EUR",list:[],old:false};
   for(const {st,d} of stores()){if(!d.carts){r.old=true;continue}r.cur=d.currency||r.cur;r.active+=d.carts.active||0;
-    for(const c of d.carts.list||[]){r.list.push({...c,store:d.store,cur:d.currency});if(c.rec){r.recN++;r.recV+=c.order||c.total}else{r.n++;r.val+=c.total}}}
+    for(const c of d.carts.list||[]){r.list.push({...c,store:d.store,cur:d.currency});if(c.rec){r.recN++;r.recV+=c.order||c.total}else{r.n++;r.val+=c.total;if(c.email){r.nE++;r.valE+=c.total}else{r.nA++;r.valA+=c.total}}}}
   r.list.sort((a,b)=>b.t-a.t);return r}
 function relaunch(c){const first=c.name?" "+c.name:"";
   const body=`Bonjour${first},\n\nVous avez laissé ${c.count>1?"ces articles":"cet article"} dans votre panier sur ${c.store} :\n${c.items}\n\nVotre panier vous attend ici, il suffit de cliquer pour finaliser votre commande :\n${c.link}\n\nSi vous avez une question, répondez simplement à cet e-mail.\n\nÀ très bientôt,\n${c.store}`;
   return "mailto:"+encodeURIComponent(c.email)+"?subject="+encodeURIComponent("Votre panier vous attend sur "+c.store)+"&body="+encodeURIComponent(body)}
 function vCarts(errHtml,seg){
   const a=cartsAgg();
-  const rows=a.list.map((c,i)=>`<div class="row" style="align-items:flex-start"><div style="min-width:0"><div class="t">${money(c.total,c.cur)} · ${esc(c.name||c.email||"Visiteur anonyme")} ${flag(c.co)}</div>
+  const row=(c,i)=>`<div class="row" style="align-items:flex-start"><div style="min-width:0"><div class="t">${money(c.total,c.cur)} · ${esc(c.name||c.email||"Visiteur anonyme")} ${flag(c.co)}</div>
     <div class="s">${S.stores.length>1?esc(c.store)+" · ":""}${ago(c.t)}${c.email&&c.name?" · "+esc(c.email):""}</div><div class="s">${esc(c.items)}</div>
     ${c.rec?"":`<div class="acts">${c.email?`<a href="${esc(relaunch(c))}">✉️ Relancer par e-mail</a>`:""}<button data-cp="${i}">🔗 Copier le lien du panier</button></div>`}</div>
-    ${c.rec?`<span class="pill">Récupéré ✓ ${money(c.order||c.total,c.cur)}</span>`:c.pend?'<span class="pill warn">Paiement non abouti</span>':c.clk?'<span class="pill grey">Lien ouvert</span>':""}</div>`).join("");
+    ${c.rec?`<span class="pill">Récupéré ✓ ${money(c.order||c.total,c.cur)}</span>`:c.pend?'<span class="pill warn">Paiement non abouti</span>':c.clk?'<span class="pill grey">Lien ouvert</span>':""}</div>`;
+  const idx=a.list.map((c,i)=>[c,i]);
+  const toRelaunch=idx.filter(([c])=>c.email||c.rec).map(([c,i])=>row(c,i)).join("");
+  const anon=idx.filter(([c])=>!c.email&&!c.rec).map(([c,i])=>row(c,i)).join("");
   view.innerHTML=`<section class="wrap" style="gap:12px">${errHtml}${seg}
    ${a.old?'<div class="err">Une de tes boutiques a l\'ancienne extension : téléverse la nouvelle version pour voir ses paniers abandonnés.</div>':""}
    <div class="grid kpis">
-    <div class="kpi"><span class="l">Paniers abandonnés</span><span class="v">${num(a.n)}</span><span class="d muted">30 derniers jours</span></div>
-    <div class="kpi"><span class="l">Valeur abandonnée</span><span class="v">${money(a.val,a.cur)}</span></div>
+    <div class="kpi"><span class="l">Paniers à relancer</span><span class="v">${num(a.nE)}</span><span class="d">${money(a.valE,a.cur)} · avec e-mail</span></div>
+    <div class="kpi"><span class="l">Paniers anonymes</span><span class="v">${num(a.nA)}</span><span class="d muted">${money(a.valA,a.cur)} · sans e-mail</span></div>
     <div class="kpi"><span class="l">Paniers récupérés</span><span class="v">${num(a.recN)}</span><span class="d">${a.recN?money(a.recV,a.cur)+" de ventes":""}</span></div>
     <div class="kpi"><span class="l">Paniers en cours</span><span class="v">${num(a.active)}</span><span class="d muted">moins d'1 h</span></div>
    </div>
-   <div class="card"><h2>Paniers abandonnés</h2><div class="list">${rows||'<p class="muted">Aucun panier abandonné pour le moment. Un panier est compté comme abandonné quand le client part sans payer depuis plus d\'1 heure.</p>'}</div></div>
-   <p class="muted small">« Relancer » ouvre un e-mail prêt à envoyer. Le lien remet automatiquement le panier du client et l'amène au paiement. L'e-mail est connu dès que le client l'a tapé sur la page de paiement.</p>
+   <div class="card"><h2>✉️ Paniers à relancer</h2><p class="small muted" style="margin:0">Le client a tapé son e-mail sur la page de paiement puis est parti sans payer, comme les « paniers abandonnés » de Shopify.</p><div class="list">${toRelaunch||'<p class="muted">Aucun panier à relancer pour le moment.</p>'}</div></div>
+   <div class="card"><h2>👤 Paniers anonymes</h2><p class="small muted" style="margin:0">Le client a ajouté des produits puis est parti avant de donner son e-mail. Impossible de le relancer, mais ça montre les produits qui intéressent.</p><div class="list">${anon||'<p class="muted">Aucun panier anonyme pour le moment.</p>'}</div></div>
+   <p class="muted small">Un panier compte comme abandonné quand le client part sans payer depuis plus d'1 heure (30 derniers jours). « Relancer » ouvre un e-mail prêt à envoyer ; le lien remet automatiquement le panier du client et l'amène au paiement.</p>
   </section>`;
   bindSeg();
   view.querySelectorAll("[data-cp]").forEach(b=>b.onclick=async()=>{const c=a.list[+b.dataset.cp];try{await navigator.clipboard.writeText(c.link);b.textContent="Copié ✓"}catch(e){prompt("Copie ce lien :",c.link)}});
