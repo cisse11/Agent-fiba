@@ -552,6 +552,9 @@ function vStores(errHtml){
    </div>
    <div class="card"><h2>Apparence</h2><div class="seg">${[["auto","Auto"],["time","Jour/Nuit"],["light","Clair"],["dark","Sombre"]].map(([k,l])=>`<button data-th="${k}" aria-pressed="${S.theme===k}">${l}</button>`).join("")}</div>
     <p class="small muted">${{auto:"Suit le réglage de ton iPhone ou de ton Mac.",time:"Clair de 7 h à 20 h, sombre la nuit.",light:"Toujours clair.",dark:"Toujours sombre."}[S.theme]||""}</p></div>
+   <div class="card"><h2>🙈 Ne pas compter mes propres visites</h2>
+    <p class="small muted" style="margin:0">Quand tu visites ta boutique sans être connecté à wp-admin, tu es compté comme un visiteur. Touche le bouton de chaque boutique <b>sur chaque appareil</b> (iPhone, Mac…) : le navigateur de cet appareil ne sera plus compté (visiteurs, paniers, analyse). Extension 1.9.1 nécessaire.</p>
+    <div class="acts">${S.stores.map(st=>`<a href="${esc(st.u.replace(/\/+$/,"")+"/?cld_ignore=1")}" target="_blank" rel="noopener">🙈 ${esc(st.n||host(st.u))}</a>`).join("")}</div></div>
    ${pushCard()}
    <div class="card"><h2>Son des commandes</h2><p class="small muted">Active le son avec le bouton 🔔 en haut : un « cha-ching » retentit à chaque nouvelle commande quand l'application est ouverte.</p></div>
   </section>`;
