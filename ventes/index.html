@@ -90,6 +90,7 @@ svg text{fill:var(--muted);font-family:var(--mono);font-size:10px}
 .row{display:grid;grid-template-columns:1fr auto;gap:10px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
 .row:first-child{border-top:none}
 .row .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .s.det{font-size:11.5px;font-family:var(--mono);white-space:normal;word-break:break-word;opacity:.85}
 .row .s{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row>div{min-width:0}
 .pill{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
@@ -394,7 +395,7 @@ function fmtD(k){return new Date(k+"T12:00:00").toLocaleDateString("fr-FR",{day:
 const SRCI={"Google Shopping Ads":"🛍️","Google Shopping":"🛍️","Google Ads":"🔎","Google":"🔎","Meta Ads":"📣","Facebook":"📘","Instagram":"📸","TikTok Ads":"🎵","TikTok":"🎵","Direct":"↩️","E-mail":"✉️","Microsoft Ads":"🔎","Bing":"🔎","Pinterest":"📌","Pinterest Ads":"📌","Snapchat":"👻","Snapchat Ads":"👻","YouTube":"▶️","ChatGPT":"🤖","WhatsApp":"💬","Créée manuellement":"✍️","Inconnue":"❔"};
 const srcIcon=l=>SRCI[l]||"🔗";
 function orderRow(o){const s=STATUS[o.status]||[o.status,"pill grey"];
-  return `<div class="row"><div><div class="t">${money(o.total,o.cur)} · ${esc(o.name||"Client")} ${flag(o.country)}</div><div class="s">${S.stores.length>1?esc(o.store)+" · ":""}#${esc(o.number)} · ${ago(o.date)}${o.city?" · "+esc(o.city):""}</div>${o.src?`<div class="s src">${srcIcon(o.src)} via <b>${esc(o.src)}</b>${o.srcc?" · "+esc(o.srcc):""}</div>`:""}<div class="s">${esc(o.items)}</div></div><span class="${s[1]}">${s[0]}</span></div>`}
+  return `<div class="row"><div><div class="t">${money(o.total,o.cur)} · ${esc(o.name||"Client")} ${flag(o.country)}</div><div class="s">${S.stores.length>1?esc(o.store)+" · ":""}#${esc(o.number)} · ${ago(o.date)}${o.city?" · "+esc(o.city):""}</div>${o.src?`<div class="s src">${srcIcon(o.src)} via <b>${esc(o.src)}</b>${o.srcc?" · "+esc(o.srcc):""}</div>${o.srcd?`<div class="s det">🔍 ${esc(o.srcd)}</div>`:""}`:""}<div class="s">${esc(o.items)}</div></div><span class="${s[1]}">${s[0]}</span></div>`}
 function salesBySource(a){const list=stores();if(!list.length||!a.range)return null;const [from,to]=a.range;const m={};let any=false;
   for(const {st,d} of list){const sd=d.sales.src_days;if(sd)any=true;
     for(const [k,ss] of Object.entries(sd||{}))if(k>=from&&k<=to)for(const [l,[o,v]] of Object.entries(ss)){m[l]=m[l]||{o:0,v:0};m[l].o+=o;m[l].v+=v}
@@ -417,7 +418,7 @@ function vLive(errHtml){
     <div class="kpi"><span class="l">Sur mobile</span><span class="v">${vis.length?Math.round(mob/vis.length*100):0} %</span></div>
    </div>
    <div class="grid two">
-    <div class="card"><h2>Qui est en ligne</h2><div class="list">${vis.length?vis.slice(0,60).map(v=>`<div class="row"><div><div class="t">${esc(v.title||v.page)}</div><div class="s">${S.stores.length>1?esc(v.store)+" · ":""}${v.device==="tablet"?"📲 Tablette":v.mobile?"📱 Mobile":"💻 Ordinateur"} · ${esc(v.source||"Direct")} ${flag(v.country)} · arrivé ${ago(v.since)}</div></div>${v.cart?`<span class="pill">🛒 ${v.cart}</span>`:""}</div>`).join(""):'<p class="muted">Personne en ligne pour le moment.</p>'}</div></div>
+    <div class="card"><h2>Qui est en ligne</h2><div class="list">${vis.length?vis.slice(0,60).map(v=>`<div class="row"><div><div class="t">${esc(v.title||v.page)}</div><div class="s">${S.stores.length>1?esc(v.store)+" · ":""}${v.device==="tablet"?"📲 Tablette":v.mobile?"📱 Mobile":"💻 Ordinateur"} · ${esc(v.source||"Direct")} ${flag(v.country)} · arrivé ${ago(v.since)}</div><div class="s det">🔍 ${v.detail?esc(v.detail):"aucun lien d'origine (Direct)"}</div></div>${v.cart?`<span class="pill">🛒 ${v.cart}</span>`:""}</div>`).join(""):'<p class="muted">Personne en ligne pour le moment.</p>'}</div></div>
     <div class="card"><h2>Pays des visiteurs en ligne</h2>${countryBars(Object.entries(vis.reduce((m,v)=>{const c=v.country||"XX";m[c]=(m[c]||0)+1;return m},{})).sort((x,y)=>y[1]-x[1]),"Personne en ligne pour le moment.")}</div>
     <div class="card"><h2>Pages les plus vues en ce moment</h2>${topP.length?topP.map(([p,c])=>`<div class="row"><div class="t">${esc(p)}</div><span class="mono">${c}</span></div>`).join(""):'<p class="muted small">Rien pour le moment.</p>'}</div>
    </div>
